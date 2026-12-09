@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Inventory</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 640px; margin: 30px auto; padding: 0 16px; }
+    input, button { padding: 10px; margin: 4px 0; box-sizing: border-box; }
+    input { width: 100%; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px; text-align: left; }
+    #msg { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <p><a href="/">&larr; Back to login</a></p>
+  <h1>Inventory</h1>
+  <p id="msg"></p>
+
+  <h2>Add product</h2>
+  <input id="pName" placeholder="Product name" />
+  <input id="pBarcode" placeholder="Barcode (optional)" />
+  <input id="pPrice" type="number" step="0.01" min="0" placeholder="Selling price" />
+  <input id="pCost" type="number" step="0.01" min="0" placeholder="Cost (optional)" />
+  <input id="pStock" type="number" min="0" placeholder="Starting stock" />
+  <button onclick="addProduct()">Add product</button>
+
+  <h2>Products</h2>
+  <table>
+    <thead><tr><th>Name</th><th>Price</th><th>Stock</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    const msg = document.getElementById("msg");
+    const val = (id) => document.getElementById(id).value;
+
+    async function api(path, options = {}) {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Please log in first on the home page.");
+      const res = await fetch(path, {
+        ...options,
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed.");
+      return data;
+    }
+
+    async function loadProducts() {
+      try {
+        msg.textContent = "";
+        const products = await api("/api/products");
+        const rows = document.getElementById("rows");
+        rows.textContent = "";
+        for (const p of products) {
+          const tr = document.createElement("tr");
+          for (const text of [p.name, "\u20B1" + p.price.toFixed(2), String(p.stock)]) {
+            const td = document.createElement("td");
+            td.textContent = text;
+            tr.appendChild(td);
+          }
+          const td = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.textContent = "Restock";
+          btn.onclick = () => restock(p.id);
+          td.appendChild(btn);
+          tr.appendChild(td);
+          rows.appendChild(tr);
+        }
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    }
+
+    async function addProduct() {
+      try {
+        await api("/api/products", {
+          method: "POST",
+          body: JSON.stringify({
+            name: val("pName"), barcode: val("pBarcode"),
+            price: val("pPrice"), cost: val("pCost"), stock: val("pStock"),
+          }),
+        });
+        for (const id of ["pName", "pBarcode", "pPrice", "pCost", "pStock"]) {
+          document.getElementById(id).value = "";
+        }
+        loadProducts();
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    }
+
+    async function restock(id) {
+      const quantity = prompt("How many units to add?");
+      if (!quantity) return;
+      try {
+        await api("/api/products/" + id + "/restock", {
+          method: "POST",
+          body: JSON.stringify({ quantity }),
+        });
+        loadProducts();
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    }
+
+    loadProducts();
+  </script>
+</body>
+</html>
