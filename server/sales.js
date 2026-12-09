@@ -11,7 +11,7 @@ const METHODS = ["cash", "gcash", "maya", "card", "other"];
 
 // Record a sale
 router.post("/", async (req, res) => {
-  const { id, items, paymentMethod, soldAt } = req.body || {};
+  const { id, items, paymentMethod, soldAt, offline } = req.body || {};
   const businessId = req.auth.businessId;
 
   if (!Array.isArray(items) || items.length === 0) {
@@ -60,7 +60,8 @@ router.post("/", async (req, res) => {
     let total = 0;
     for (const p of products) {
       const qty = wanted.get(p.id);
-      if (p.stock < qty) {
+      // A sale made offline already happened, so it is accepted even if stock is short
+      if (p.stock < qty && offline !== true) {
         await conn.rollback();
         return res.status(409).json({ error: "Not enough stock for " + p.name + " (" + p.stock + " left)." });
       }

@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <title>Sell</title>
   <style>
     body { font-family: Arial, sans-serif; max-width: 720px; margin: 20px auto; padding: 0 16px; }
@@ -12,17 +14,22 @@
     .prod { background: #f3f4f6; text-align: left; }
     .prod small { display: block; color: #555; margin-top: 4px; }
     .prod:disabled { opacity: 0.5; cursor: not-allowed; }
-    .mini { background: #e5e7eb; padding: 4px 10px; margin-right: 4px; }
+    .mini { background: #e5e7eb; padding: 4px 10px; margin-right: 4px; font-size: 14px; }
     table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-    td { border-bottom: 1px solid #ddd; padding: 6px; text-align: left; }
+    td { border-bottom: 1px solid #ddd; padding: 6px; text-align: left; font-size: 14px; }
     #msg { font-weight: bold; min-height: 1.2em; }
     .err { color: #b91c1c; }
     .ok { color: #15803d; }
+    #status { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 6px; font-size: 14px; }
+    #status.on { background: #dcfce7; color: #166534; }
+    #status.off { background: #fef3c7; color: #92400e; }
+    #status button { padding: 4px 10px; background: #2563eb; color: #fff; font-size: 13px; }
   </style>
 </head>
 <body>
-  <p><a href="/">&larr; Login</a> | <a href="/inventory.html">Inventory</a></p>
+  <p><a href="/">&larr; Login</a> | <a href="/inventory.html">Inventory</a> | <a href="/dashboard.html">Dashboard</a></p>
   <h1>Sell</h1>
+  <div id="status" class="on"><span id="statusText">Checking...</span><button onclick="refresh()">Sync now</button></div>
   <p id="msg"></p>
 
   <h2>Products</h2>
@@ -42,23 +49,41 @@
   <h2>Recent sales</h2>
   <table><tbody id="recent"></tbody></table>
 
+  <script src="/offline.js"></script>
   <script>
     const msg = document.getElementById("msg");
     let products = [];
+    let recentSales = [];
     let cart = [];
     let saleId = null;
+    let usingSavedData = false;
+    let refreshing = false;
 
     const peso = (n) => "\u20B1" + Number(n).toFixed(2);
+    const formatTime = (iso) => new Date(iso).toLocaleString("en-PH", { timeZone: "Asia/Manila" });
     function show(text, ok) { msg.textContent = text; msg.className = ok ? "ok" : "err"; }
 
     async function api(path, options = {}) {
       const token = localStorage.getItem("token");
       if (!token) throw new Error("Please log in first on the home page.");
-      const res = await fetch(path, {
-        ...options,
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      });
-      const data = await res.json();
+      let res;
+      try {
+        res = await OfflinePOS.fetchWithTimeout(path, {
+          ...options,
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        });
+      } catch (e) {
+        const err = new Error("No internet connection.");
+        err.network = true;
+        throw err;
+      }
+      let data = {};
+      try { data = await res.json(); } catch (e) {}
+      if (res.status >= 500) {
+        const err = new Error(data.error || "The server is not responding.");
+        err.network = true;
+        throw err;
+      }
       if (!res.ok) throw new Error(data.error || "Request failed.");
       return data;
     }
@@ -145,51 +170,144 @@
       document.getElementById("total").textContent = peso(total);
     }
 
+    // Products: use the server's list, or the copy saved on this device if offline
+    async function loadProducts() {
+      try {
+        products = await api("/api/products");
+        usingSavedData = false;
+        await OfflinePOS.set("products", products);
+      } catch (e) {
+        if (!e.network) throw e;
+        const saved = await OfflinePOS.get("products");
+        if (!saved) throw new Error("No internet, and no saved products yet. Open this page once while online.");
+        products = saved;
+        usingSavedData = true;
+      }
+      renderProducts();
+    }
+
     async function loadRecent() {
-      const sales = await api("/api/sales");
+      try {
+        recentSales = await api("/api/sales");
+        await OfflinePOS.set("recent", recentSales);
+      } catch (e) {
+        if (!e.network) throw e;
+        recentSales = (await OfflinePOS.get("recent")) || [];
+      }
+    }
+
+    async function discard(id) {
+      if (!confirm("Remove this sale from the device? It will NOT be recorded.")) return;
+      await OfflinePOS.queueRemove(id);
+      refresh();
+    }
+
+    async function renderRecent() {
       const body = document.getElementById("recent");
       body.textContent = "";
-      for (const s of sales) {
+      const pending = await OfflinePOS.queueAll();
+      pending.sort((a, b) => b.soldAt.localeCompare(a.soldAt));
+      for (const s of pending) {
         const tr = document.createElement("tr");
-        cell(tr, new Date(s.sold_at).toLocaleString("en-PH", { timeZone: "Asia/Manila" }));
+        cell(tr, formatTime(s.soldAt));
+        cell(tr, s.paymentMethod);
+        cell(tr, peso(s.estTotal || 0));
+        const td = document.createElement("td");
+        if (s.error) {
+          td.className = "err";
+          td.textContent = "Problem: " + s.error + " ";
+          td.appendChild(mini("Discard", () => discard(s.id)));
+        } else {
+          td.textContent = "Waiting to sync";
+        }
+        tr.appendChild(td);
+        body.appendChild(tr);
+      }
+      for (const s of recentSales) {
+        const tr = document.createElement("tr");
+        cell(tr, formatTime(s.sold_at));
         cell(tr, s.payment_method);
         cell(tr, peso(s.total));
+        cell(tr, "Synced");
         body.appendChild(tr);
       }
     }
 
-    async function loadAll() {
+    async function updateStatus() {
+      const pending = await OfflinePOS.queueAll();
+      const waiting = pending.filter((s) => !s.error).length;
+      const failed = pending.length - waiting;
+      const parts = [navigator.onLine ? "Online" : "Offline"];
+      if (usingSavedData) parts.push("using saved products");
+      if (waiting) parts.push(waiting + " sale(s) waiting to sync");
+      if (failed) parts.push(failed + " need attention");
+      document.getElementById("statusText").textContent = parts.join(" \u00B7 ");
+      document.getElementById("status").className = navigator.onLine && !usingSavedData ? "on" : "off";
+    }
+
+    // Send waiting sales, then reload products and recent sales
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
       try {
-        products = await api("/api/products");
-        renderProducts();
+        const r = await OfflinePOS.syncSales();
+        await loadProducts();
         await loadRecent();
+        if (r.synced) show(r.synced + " sale(s) synced to the server.", true);
       } catch (e) {
         show(e.message, false);
       }
+      refreshing = false;
+      await renderRecent();
+      await updateStatus();
     }
 
     async function charge() {
       if (cart.length === 0) return show("The cart is empty.", false);
       if (!saleId) saleId = crypto.randomUUID();
+
+      const sale = {
+        id: saleId,
+        paymentMethod: document.getElementById("method").value,
+        items: cart.map((i) => ({ productId: i.productId, quantity: i.qty })),
+        soldAt: new Date().toISOString(),
+      };
+      const estTotal = cart.reduce((sum, i) => sum + i.price * i.qty, 0);
+
       try {
-        const result = await api("/api/sales", {
-          method: "POST",
-          body: JSON.stringify({
-            id: saleId,
-            paymentMethod: document.getElementById("method").value,
-            items: cart.map((i) => ({ productId: i.productId, quantity: i.qty })),
-          }),
-        });
+        const result = await api("/api/sales", { method: "POST", body: JSON.stringify(sale) });
         cart = [];
         renderCart();
         show("Sale saved: " + peso(result.total), true);
-        await loadAll();
+        await refresh();
       } catch (e) {
-        show(e.message, false);
+        if (!e.network) return show(e.message, false);
+
+        // No connection: keep the sale on this device and send it later
+        await OfflinePOS.queueAdd({ ...sale, offline: true, estTotal });
+        for (const item of sale.items) {
+          const p = products.find((x) => x.id === item.productId);
+          if (p) p.stock = Math.max(0, p.stock - item.quantity);
+        }
+        await OfflinePOS.set("products", products);
+        cart = [];
+        renderCart();
+        renderProducts();
+        show("Saved on this device: " + peso(estTotal) + ". It will sync when you are online.", true);
+        await renderRecent();
+        await updateStatus();
       }
     }
 
-    loadAll();
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", updateStatus);
+    setInterval(async () => {
+      if (!navigator.onLine) return;
+      const queue = await OfflinePOS.queueAll();
+      if (queue.some((s) => !s.error)) refresh();
+    }, 30000);
+
+    refresh();
   </script>
 </body>
 </html>
