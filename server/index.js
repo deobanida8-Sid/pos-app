@@ -5,6 +5,7 @@ import db from "./db.js";
 import authRouter from "./auth.js";
 import productsRouter from "./products.js";
 import salesRouter from "./sales.js";
+import reportsRouter from "./reports.js";
 import { requireAuth } from "./middleware.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,7 @@ app.get("/api/health", async (req, res) => {
 app.use("/api/auth", authRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/sales", salesRouter);
+app.use("/api/reports", reportsRouter);
 app.get("/api/me", requireAuth, (req, res) => res.json({ auth: req.auth }));
 
 app.use(express.static(path.join(__dirname, "../public")));

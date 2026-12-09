@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 760px; margin: 20px auto; padding: 0 16px; }
+    button { padding: 8px 14px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .card { background: #f3f4f6; border-radius: 8px; padding: 14px; }
+    .card h3 { margin: 0 0 6px; font-size: 14px; color: #555; }
+    .big { font-size: 26px; font-weight: bold; }
+    .muted { color: #555; font-size: 14px; }
+    #chart { display: flex; align-items: flex-end; gap: 6px; height: 150px; margin-top: 8px; }
+    .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+    .bar { width: 100%; background: #2563eb; min-height: 2px; border-radius: 4px 4px 0 0; }
+    .col small { font-size: 11px; color: #555; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    td, th { border-bottom: 1px solid #ddd; padding: 6px; text-align: left; }
+    .low { color: #b91c1c; font-weight: bold; }
+    #msg { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <p><a href="/">&larr; Login</a> | <a href="/sell.html">Sell</a> | <a href="/inventory.html">Inventory</a></p>
+  <h1>Dashboard</h1>
+  <p id="msg"></p>
+  <button onclick="load()">Refresh</button>
+
+  <h2>Sales</h2>
+  <div class="cards">
+    <div class="card">
+      <h3>Today</h3>
+      <div class="big" id="todayRev">&#8369;0.00</div>
+      <div class="muted" id="todayInfo"></div>
+    </div>
+    <div class="card">
+      <h3>This month</h3>
+      <div class="big" id="monthRev">&#8369;0.00</div>
+      <div class="muted" id="monthInfo"></div>
+    </div>
+  </div>
+
+  <h2>Last 7 days</h2>
+  <div id="chart"></div>
+
+  <h2>Top products this month</h2>
+  <table>
+    <thead><tr><th>Product</th><th>Sold</th><th>Revenue</th></tr></thead>
+    <tbody id="top"></tbody>
+  </table>
+
+  <h2>Low stock</h2>
+  <table>
+    <thead><tr><th>Product</th><th>Left</th></tr></thead>
+    <tbody id="low"></tbody>
+  </table>
+
+  <script>
+    const msg = document.getElementById("msg");
+    const peso = (n) => "\u20B1" + Number(n).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    async function api(path) {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Please log in first on the home page.");
+      const res = await fetch(path, { headers: { Authorization: "Bearer " + token } });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed.");
+      return data;
+    }
+
+    function addRow(body, values, className) {
+      const tr = document.createElement("tr");
+      for (const v of values) {
+        const td = document.createElement("td");
+        td.textContent = v;
+        if (className) td.className = className;
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    }
+
+    function renderChart(days) {
+      const box = document.getElementById("chart");
+      box.textContent = "";
+      const max = Math.max(...days.map((d) => d.revenue), 1);
+      for (const d of days) {
+        const col = document.createElement("div");
+        col.className = "col";
+        const amount = document.createElement("small");
+        amount.textContent = d.revenue ? Math.round(d.revenue).toLocaleString("en-PH") : "";
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        bar.style.height = Math.round((d.revenue / max) * 100) + "px";
+        const label = document.createElement("small");
+        label.textContent = new Date(d.date + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" });
+        col.append(amount, bar, label);
+        box.appendChild(col);
+      }
+    }
+
+    async function load() {
+      try {
+        msg.textContent = "";
+        const d = await api("/api/reports/dashboard");
+
+        document.getElementById("todayRev").textContent = peso(d.today.revenue);
+        document.getElementById("todayInfo").textContent = d.today.sales + " sales \u00B7 " + d.today.items + " items";
+        document.getElementById("monthRev").textContent = peso(d.month.revenue);
+        document.getElementById("monthInfo").textContent = d.month.sales + " sales \u00B7 " + d.month.items + " items";
+
+        renderChart(d.last7days);
+
+        const top = document.getElementById("top");
+        top.textContent = "";
+        if (d.topProducts.length === 0) addRow(top, ["No sales yet this month.", "", ""]);
+        for (const p of d.topProducts) addRow(top, [p.name, p.quantity, peso(p.revenue)]);
+
+        const low = document.getElementById("low");
+        low.textContent = "";
+        if (d.lowStock.length === 0) addRow(low, ["Nothing is running low.", ""]);
+        for (const p of d.lowStock) addRow(low, [p.name, p.stock], p.stock === 0 ? "low" : "");
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>
